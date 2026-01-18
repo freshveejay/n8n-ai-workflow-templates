@@ -1,0 +1,135 @@
+{
+  "name": "MCP Tool Integration",
+  "description": "Connect external MCP servers as tools for OpenAI function calling in n8n",
+  "nodes": [
+    {
+      "id": "http-trigger",
+      "name": "HTTP Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "position": [250, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "mcp-query"
+      }
+    },
+    {
+      "id": "fetch-tools",
+      "name": "Get MCP Tools",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [450, 300],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.MCP_SERVER_URL}}/tools/list",
+        "responseFormat": "json"
+      }
+    },
+    {
+      "id": "openai-with-tools",
+      "name": "OpenAI with MCP Tools",
+      "type": "n8n-nodes-base.openAi",
+      "position": [650, 300],
+      "parameters": {
+        "model": "gpt-4-turbo",
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "={{$json.body.query}}"
+            }
+          ]
+        },
+        "options": {
+          "tools": "={{$node['fetch-tools'].json.tools}}"
+        }
+      }
+    },
+    {
+      "id": "check-tool-call",
+      "name": "Tool Call?",
+      "type": "n8n-nodes-base.if",
+      "position": [850, 300],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{$json.tool_calls}}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "execute-mcp-tool",
+      "name": "Execute MCP Tool",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [1050, 200],
+      "parameters": {
+        "method": "POST",
+        "url": "={{$env.MCP_SERVER_URL}}/tools/call",
+        "body": {
+          "name": "={{$json.tool_calls[0].function.name}}",
+          "arguments": "={{$json.tool_calls[0].function.arguments}}"
+        }
+      }
+    },
+    {
+      "id": "final-response",
+      "name": "Generate Final Response",
+      "type": "n8n-nodes-base.openAi",
+      "position": [1250, 200],
+      "parameters": {
+        "model": "gpt-4-turbo",
+        "messages": {
+          "values": [
+            {
+              "role": "user",
+              "content": "={{$json.body.query}}"
+            },
+            {
+              "role": "assistant",
+              "tool_calls": "={{$node['openai-with-tools'].json.tool_calls}}"
+            },
+            {
+              "role": "tool",
+              "content": "={{$node['execute-mcp-tool'].json}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "respond",
+      "name": "HTTP Response",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [1450, 300],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}"
+      }
+    }
+  ],
+  "connections": {
+    "http-trigger": {
+      "main": [[{"node": "fetch-tools", "type": "main", "index": 0}]]
+    },
+    "fetch-tools": {
+      "main": [[{"node": "openai-with-tools", "type": "main", "index": 0}]]
+    },
+    "openai-with-tools": {
+      "main": [[{"node": "check-tool-call", "type": "main", "index": 0}]]
+    },
+    "check-tool-call": {
+      "main": [
+        [{"node": "execute-mcp-tool", "type": "main", "index": 0}],
+        [{"node": "respond", "type": "main", "index": 0}]
+      ]
+    },
+    "execute-mcp-tool": {
+      "main": [[{"node": "final-response", "type": "main", "index": 0}]]
+    },
+    "final-response": {
+      "main": [[{"node": "respond", "type": "main", "index": 0}]]
+    }
+  }
+}

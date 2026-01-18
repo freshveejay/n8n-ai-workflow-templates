@@ -1,0 +1,108 @@
+{
+  "name": "AI Customer Support Bot",
+  "nodes": [
+    {
+      "id": "webhook",
+      "name": "Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "position": [250, 300],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "support-bot"
+      }
+    },
+    {
+      "id": "classify",
+      "name": "Classify Intent",
+      "type": "n8n-nodes-base.openAi",
+      "position": [450, 300],
+      "parameters": {
+        "model": "gpt-4-turbo",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "Classify the customer message into: billing, technical, general, urgent. Respond with JSON: {\"category\": \"...\", \"sentiment\": \"positive|neutral|negative\", \"priority\": 1-5}"
+            },
+            {
+              "role": "user",
+              "content": "={{$json.body.message}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "generate-response",
+      "name": "Generate Response",
+      "type": "n8n-nodes-base.openAi",
+      "position": [650, 300],
+      "parameters": {
+        "model": "gpt-4-turbo",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a helpful customer support agent. Be concise and professional."
+            },
+            {
+              "role": "user",
+              "content": "={{$json.body.message}}"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "router",
+      "name": "Route by Priority",
+      "type": "n8n-nodes-base.switch",
+      "position": [850, 300],
+      "parameters": {
+        "rules": [
+          {
+            "value": 5,
+            "output": "urgent"
+          },
+          {
+            "value": 4,
+            "output": "high"
+          }
+        ],
+        "fallbackOutput": "normal"
+      }
+    },
+    {
+      "id": "slack-urgent",
+      "name": "Slack Alert (Urgent)",
+      "type": "n8n-nodes-base.slack",
+      "position": [1050, 200],
+      "parameters": {
+        "channel": "#urgent-support",
+        "text": "🚨 Urgent support request: {{$json.message}}"
+      }
+    },
+    {
+      "id": "email-response",
+      "name": "Send Email Response",
+      "type": "n8n-nodes-base.emailSend",
+      "position": [1050, 400],
+      "parameters": {
+        "toEmail": "={{$json.body.email}}",
+        "subject": "Re: Your Support Request",
+        "text": "={{$node['generate-response'].json.response}}"
+      }
+    }
+  ],
+  "connections": {
+    "webhook": {
+      "main": [[{"node": "classify", "type": "main", "index": 0}]]
+    },
+    "classify": {
+      "main": [[{"node": "generate-response", "type": "main", "index": 0}]]
+    },
+    "generate-response": {
+      "main": [[{"node": "router", "type": "main", "index": 0}]]
+    }
+  }
+}
